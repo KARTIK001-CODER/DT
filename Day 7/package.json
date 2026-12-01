@@ -1,15 +1,15 @@
 {
-  "name": "fitness-coaching-api",
+  "name": "movie-discovery-ci",
   "version": "1.0.0",
-  "description": "Fitness coaching app (workout plans and progress analytics) with Docker Compose",
-  "main": "src/server.js",
+  "description": "Movie discovery app (filters, watchlists, recommendation ranking) with GitHub Actions CI pipeline",
+  "type": "module",
   "scripts": {
-    "start": "node src/server.js"
+    "lint": "eslint src test",
+    "test": "node --test test/*.test.js",
+    "test:fail-demo": "node --test test/failing-scenario.demo.js"
   },
-  "dependencies": {
-    "dotenv": "^16.4.7",
-    "express": "^4.21.2",
-    "mongoose": "^8.9.5",
-    "zod": "^3.24.1"
+  "devDependencies": {
+    "@eslint/js": "^9.15.0",
+    "eslint": "^9.15.0"
   }
 }
