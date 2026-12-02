@@ -1,0 +1,15 @@
+{
+  "name": "public-transport-companion",
+  "version": "1.0.0",
+  "description": "Public transport companion service (route search & service disruption notices) with Linux port-binding troubleshooting simulation",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "simulate:conflict": "node scripts/simulate-port-conflict.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}
