@@ -1,0 +1,11 @@
+{
+  "name": "day9-doc-approval-networking",
+  "version": "1.0.0",
+  "description": "Day 9: Networking & HTTP debugging in a Document Approval Workflow (version history & approval permissions)",
+  "type": "module",
+  "scripts": {
+    "start": "node src/start.js",
+    "test": "node --test test/*.test.js",
+    "repro": "node scripts/repro-cors-failure.js"
+  }
+}

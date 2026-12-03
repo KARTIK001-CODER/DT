@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DocFlow — Document Approval & HTTP Debugger</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    body {
+      max-width: 980px;
+      margin: 24px auto;
+      padding: 0 16px;
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      border-bottom: 1px solid #8884;
+      padding-bottom: 12px;
+      margin-bottom: 20px;
+    }
+    .controls, .card {
+      border: 1px solid #8884;
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    button {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid #8886;
+      cursor: pointer;
+    }
+    button.danger { border-color: #c62828; color: #c62828; }
+    button.primary { border-color: #1565c0; font-weight: 600; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid #8886;
+    }
+    pre {
+      background: #1112;
+      padding: 12px;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 13px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 14px;
+    }
+    th, td {
+      text-align: left;
+      padding: 6px 8px;
+      border-bottom: 1px solid #8883;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1 style="margin:0;">DocFlow Approval Workflow</h1>
+      <small>Web Origin: <code id="web-origin"></code> &rarr; API Origin: <code id="api-origin">__API_BASE_URL__</code></small>
+    </div>
+    <div class="row">
+      <label>Role:
+        <select id="role-select">
+          <option value="viewer">viewer (read-only)</option>
+          <option value="editor">editor (create version)</option>
+          <option value="approver" selected>approver (approve/reject)</option>
+          <option value="admin">admin (full)</option>
+        </select>
+      </label>
+      <label>Actor:
+        <input id="actor-input" value="carol@docflow.internal" />
+      </label>
+    </div>
+  </header>
+
+  <section class="controls">
+    <div class="row">
+      <strong>API CORS Mode:</strong>
+      <span id="cors-mode-badge" class="badge">unknown</span>
+      <button id="btn-cors-broken" class="danger">Simulate Broken CORS Preflight</button>
+      <button id="btn-cors-fixed" class="primary">Restore Fixed CORS</button>
+      <button id="btn-refresh">Refresh Documents</button>
+    </div>
+  </section>
+
+  <section id="docs-container"></section>
+
+  <section class="card">
+    <h2 style="margin-top:0;">HTTP &amp; Network Inspector</h2>
+    <pre id="network-log">Ready. Click Approve or Create Version to inspect the cross-origin request path.</pre>
+  </section>
+
+  <script>
+    const API_BASE = "__API_BASE_URL__";
+    document.getElementById("web-origin").textContent = window.location.origin;
+
+    const logEl = document.getElementById("network-log");
+    const docsEl = document.getElementById("docs-container");
+    const corsBadge = document.getElementById("cors-mode-badge");
+
+    function logEvent(entry) {
+      logEl.textContent = JSON.stringify(entry, null, 2);
+    }
+
+    async function apiFetch(path, options = {}) {
+      const role = document.getElementById("role-select").value;
+      const actor = document.getElementById("actor-input").value.trim() || "carol@docflow.internal";
+      const headers = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + actor,
+        "X-User-Role": role,
+        ...(options.headers || {})
+      };
+      const started = performance.now();
+      try {
+        const res = await fetch(API_BASE + path, { ...options, headers });
+        const data = await res.json().catch(() => ({}));
+        logEvent({
+          request: { method: options.method || "GET", url: API_BASE + path, origin: window.location.origin, headers },
+          response: { status: res.status, statusText: res.statusText, durationMs: Math.round(performance.now() - started), body: data }
+        });
+        return { ok: res.ok, status: res.status, data };
+      } catch (err) {
+        logEvent({
+          request: { method: options.method || "GET", url: API_BASE + path, origin: window.location.origin, headers },
+          networkError: err.message,
+          diagnosis: "Browser blocked the cross-origin request (check DevTools Console/Network for CORS preflight OPTIONS failure)."
+        });
+        return { ok: false, status: 0, error: err.message };
+      }
+    }
+
+    async function loadState() {
+      const healthRes = await fetch(API_BASE + "/health").then((r) => r.json()).catch(() => null);
+      if (healthRes) {
+        corsBadge.textContent = healthRes.corsMode;
+      }
+      const res = await fetch(API_BASE + "/api/documents");
+      const { documents } = await res.json();
+      renderDocuments(documents);
+    }
+
+    function renderDocuments(documents) {
+      docsEl.innerHTML = "";
+      for (const doc of documents) {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="row" style="justify-content:space-between;">
+            <div>
+              <strong>${doc.title}</strong> <code>(${doc.id})</code>
+              <span class="badge">v${doc.currentVersion}</span>
+              <span class="badge">${doc.status}</span>
+            </div>
+            <div class="row">
+              <button data-action="new-version" data-id="${doc.id}">+ New Draft Version</button>
+              <button data-action="approve" data-id="${doc.id}" data-ver="${doc.currentVersion}" class="primary">Approve v${doc.currentVersion}</button>
+              <button data-action="stale-approve" data-id="${doc.id}">Test Stale Approve (v1)</button>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Version</th><th>Author</th><th>Summary</th><th>Approval Status</th><th>By</th></tr></thead>
+            <tbody>
+              ${doc.versions.map((v) => `
+                <tr>
+                  <td>v${v.version}</td>
+                  <td>${v.author}</td>
+                  <td>${v.summary}</td>
+                  <td>${v.approval.status}</td>
+                  <td>${v.approval.by || "-"}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+        docsEl.appendChild(card);
+      }
+    }
+
+    docsEl.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+      if (action === "approve") {
+        const ver = Number(btn.dataset.ver);
+        await apiFetch(`/api/documents/${id}/approve`, {
+          method: "POST",
+          headers: { "X-Expected-Version": String(ver) },
+          body: JSON.stringify({ decision: "approve", note: "Approved in UI" })
+        });
+        await loadState();
+      } else if (action === "stale-approve") {
+        await apiFetch(`/api/documents/${id}/approve`, {
+          method: "POST",
+          headers: { "X-Expected-Version": "1" },
+          body: JSON.stringify({ decision: "approve", note: "Stale tab approval" })
+        });
+      } else if (action === "new-version") {
+        await apiFetch(`/api/documents/${id}/versions`, {
+          method: "POST",
+          body: JSON.stringify({ summary: "Updated section via UI at " + new Date().toLocaleTimeString() })
+        });
+        await loadState();
+      }
+    });
+
+    document.getElementById("btn-cors-broken").addEventListener("click", async () => {
+      await fetch(API_BASE + "/__debug/cors-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "broken" })
+      });
+      await loadState();
+    });
+
+    document.getElementById("btn-cors-fixed").addEventListener("click", async () => {
+      await fetch(API_BASE + "/__debug/cors-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "fixed" })
+      });
+      await loadState();
+    });
+
+    document.getElementById("btn-refresh").addEventListener("click", loadState);
+    loadState();
+  </script>
+</body>
+</html>
